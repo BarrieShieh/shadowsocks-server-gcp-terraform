@@ -1,0 +1,86 @@
+# Offline tests with mocked providers: `terraform init && terraform test` (Terraform >= 1.7)
+
+mock_provider "google" {}
+mock_provider "cloudflare" {}
+mock_provider "acme" {}
+mock_provider "tls" {}
+mock_provider "local" {}
+mock_provider "random" {}
+
+variables {
+  gcp_project_id = "demo-project"
+  gcp_sa_key     = "{}"
+  instance_name  = "demo"
+  domain         = "example.org"
+  subdomain      = "edge"
+  email_address  = "admin@example.org"
+}
+
+run "mixed_services" {
+  command = apply
+
+  variables {
+    services = {
+      direct = { type = "plain", port = 80 }
+      ws     = { type = "ws", port = 443, tunnel = { subdomain = "cdn" } }
+      ws2    = { type = "ws", port = 443, path = "/v2" } # shares 443 via Caddy
+      grpc   = { type = "grpc", port = 8443 }
+      quic   = { type = "quic", port = 2053 }
+      off    = { type = "plain", port = 81, enabled = false }
+    }
+  }
+
+  assert {
+    condition     = length(output.shadowsocks_uris) == 5
+    error_message = "Disabled services must not produce URIs."
+  }
+  assert {
+    condition     = output.service_endpoints["ws"].host == "cdn.example.org" && output.service_endpoints["ws2"].host == "edge.example.org"
+    error_message = "ws endpoints must use the tunnel host when a tunnel is configured, otherwise the VM subdomain."
+  }
+  assert {
+    condition     = keys(cloudflare_zero_trust_tunnel_cloudflared.tunnel) == ["ws"]
+    error_message = "Tunnels must be created only for services with a tunnel block."
+  }
+  assert {
+    condition     = length(acme_certificate.cert) == 1 && length(cloudflare_record.dns_record) == 1
+    error_message = "TLS services require the certificate and A record."
+  }
+}
+
+run "plain_only_needs_no_cloudflare" {
+  command = apply
+
+  variables {
+    domain   = ""
+    services = { only = { type = "plain", port = 8388 } }
+  }
+
+  assert {
+    condition     = length(acme_certificate.cert) == 0 && length(data.cloudflare_zone.domain) == 0
+    error_message = "Plain-only deployments must not touch ACME or Cloudflare."
+  }
+}
+
+run "rejects_port_conflict" {
+  command = plan
+
+  variables {
+    services = {
+      a = { type = "plain", port = 443 }
+      b = { type = "ws", port = 443 }
+    }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "rejects_tunnel_on_non_ws" {
+  command = plan
+
+  variables {
+    services = { g = { type = "grpc", port = 8443, tunnel = { subdomain = "x" } } }
+  }
+
+  expect_failures = [var.services]
+}
