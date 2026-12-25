@@ -27,12 +27,6 @@ variable "gcp_sa_key" {
 # ==============================================================================
 # 2. DOMAIN, DNS & ACME SETTINGS
 # ==============================================================================
-variable "enable_cloudflare" {
-  type        = bool
-  description = "Flag to enable or disable Cloudflare integration for DNS and Zero Trust tunnels"
-  default     = true
-}
-
 variable "domain" {
   description = "Primary domain name managed via Cloudflare"
   type        = string
@@ -40,9 +34,15 @@ variable "domain" {
 }
 
 variable "subdomain" {
-  description = "subdomain to associate with DNS A records pointing to the VM"
+  description = "Subdomain of the A record pointing to the VM; used by domain-based services (ws/grpc/quic)"
   type        = string
   default     = ""
+}
+
+variable "dns_proxied" {
+  description = "Whether the VM A record is proxied through Cloudflare (orange cloud)"
+  type        = bool
+  default     = true
 }
 
 variable "email_address" {
@@ -376,29 +376,85 @@ variable "boot_disk_type" {
 # 7. PROXY SERVICES & APPLICATION CONFIGURATIONS
 # ==============================================================================
 
+variable "services" {
+  description = <<-EOT
+    Shadowsocks endpoints to deploy, keyed by a unique name. The name is used for
+    the container, firewall rule / network tag and tunnel, so several services of
+    the same type can coexist. Supported types (see local.service_types):
+      plain - raw Shadowsocks, clients connect by IP
+      ws    - v2ray-plugin WebSocket behind Caddy TLS, optional Cloudflare Tunnel
+      grpc  - v2ray-plugin gRPC with TLS
+      quic  - v2ray-plugin QUIC with TLS
+  EOT
+  type = map(object({
+    type    = string
+    port    = number
+    enabled = optional(bool, true)
+    method  = optional(string, "2022-blake3-aes-256-gcm")
+    path    = optional(string, "/ws")                  # ws only: WebSocket path
+    tunnel  = optional(object({ subdomain = string })) # ws only: expose via Cloudflare Tunnel
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for s in values(var.services) : contains(["plain", "ws", "grpc", "quic"], s.type)])
+    error_message = "Service type must be one of: plain, ws, grpc, quic."
+  }
+
+  validation {
+    condition = alltrue([
+      for name in keys(var.services) :
+      can(regex("^[a-z]([-a-z0-9]{0,30}[a-z0-9])?$", name)) && name != "caddy" && !startswith(name, "cloudflared")
+    ])
+    error_message = "Service names must be lowercase RFC1035 labels (a-z, 0-9, '-'), and must not be 'caddy' or start with 'cloudflared'."
+  }
+
+  validation {
+    condition     = alltrue([for s in values(var.services) : s.tunnel == null || s.type == "ws"])
+    error_message = "Only ws services support 'tunnel'."
+  }
+
+  validation {
+    condition     = alltrue([for s in values(var.services) : startswith(s.path, "/")])
+    error_message = "Service 'path' must start with '/'."
+  }
+
+  # A public port may only be shared by ws services (they are multiplexed by path in Caddy)
+  validation {
+    condition = alltrue([
+      for port, types in { for s in values(var.services) : tostring(s.port) => s.type... if s.enabled } :
+      length(types) == 1 || alltrue([for t in types : t == "ws"])
+    ])
+    error_message = "Each port may be used by only one service, unless all services on it are of type ws."
+  }
+}
+
 variable "ss_version" {
-  description = "Container image tag or version string for Shadowsocks-rust deployment"
+  description = "Container image tag for teddysun/shadowsocks-rust"
   type        = string
   default     = "1.24.0"
 }
 
-variable "services" {
-  description = "Map of proxy services and their protocol deployment specifications"
-  type = map(object({
-    enabled          = bool
-    path             = optional(string, "")
-    method           = optional(string, "2022-blake3-aes-256-gcm")
-    server_port      = optional(number, 9000)
-    create_tunnel    = optional(bool, false)
-    tunnel_subdomain = optional(string, "")
-  }))
+variable "ss_nameserver" {
+  description = "DNS server used by shadowsocks-rust to resolve target hosts"
+  type        = string
+  default     = "8.8.8.8"
+}
 
-  default = {}
+variable "caddy_version" {
+  description = "Container image tag for Caddy (deployed only when a ws service exists)"
+  type        = string
+  default     = "2"
+}
 
-  validation {
-    condition = length(setsubtract(keys(var.services), [
-      "ws", "quic", "grpc", "tls", "cloudflared", "caddy"
-    ])) == 0
-    error_message = "Invalid service key detected. Allowed keys are: 'ws', 'quic', 'grpc', 'tls', 'cloudflared', 'caddy'."
-  }
+variable "caddy_fallback_url" {
+  description = "Upstream that Caddy reverse-proxies non-proxy requests to, disguising the server as a regular website"
+  type        = string
+  default     = "https://example.com"
+}
+
+variable "cloudflared_version" {
+  description = "Container image tag for cloudflare/cloudflared (deployed only for tunnel-enabled services)"
+  type        = string
+  default     = "latest"
 }
