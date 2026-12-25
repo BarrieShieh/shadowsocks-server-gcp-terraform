@@ -1,0 +1,16 @@
+%{ for port, routes in sites ~}
+*.${domain}:${port}, ${domain}:${port} {
+	encode gzip
+	tls ${cert_path} ${key_path}
+
+%{ for r in routes ~}
+	reverse_proxy ${r.path} ${r.upstream}
+%{ endfor ~}
+
+	# Fallback for any other request: disguise as a regular website
+	reverse_proxy ${fallback_url} {
+		header_up Host {upstream_hostport}
+	}
+}
+
+%{ endfor ~}
