@@ -22,7 +22,7 @@ This repository provides a fully automated setup for running a containerized Sha
 
 Ensure you have installed and configured the following tools on your local machine:
 
-1. **[Terraform](https://developer.hashicorp.com/terraform/downloads)** (v1.0.0 or higher)
+1. **[Terraform](https://developer.hashicorp.com/terraform/downloads)** (v1.5.0 or higher; v1.7+ to run `terraform test`)
 2. **[Google Cloud SDK (`gcloud`)](https://cloud.google.com/sdk/docs/install)**
 3. An active **GCP Project** with billing enabled.
 
@@ -30,82 +30,90 @@ Ensure you have installed and configured the following tools on your local machi
 
 ## Configuration
 
-Before applying your infrastructure, create or customize a `.tfvars` file under the `configs/` directory (e.g., `configs/prod.tfvars`). This file defines your target GCP project, enabled services, plugin configurations, and custom firewall rules.
+Deployments are described by a `.tfvars` file (in CI they live in the
+`shadowsocks-server-gcp-configurations` repo under `deployments/<project>/<instance>.tfvars`).
 
-### Example `tfvars` Configuration
+### Service model
+
+`services` is a map of **freely named** Shadowsocks endpoints. The map key is the
+service name (used for the container, firewall rule / network tag and tunnel), and
+`type` selects the protocol, so several services of the same type can coexist.
+
+| type    | Transport                                  | Client connects to                  | Needs domain/cert |
+|---------|--------------------------------------------|-------------------------------------|-------------------|
+| `plain` | Raw Shadowsocks                            | VM IP                               | no                |
+| `ws`    | v2ray-plugin WebSocket, TLS via Caddy      | `<subdomain>.<domain>` or tunnel host | yes             |
+| `grpc`  | v2ray-plugin gRPC + TLS                    | `<subdomain>.<domain>`              | yes               |
+| `quic`  | v2ray-plugin QUIC + TLS                    | VM IP (SNI = `<subdomain>.<domain>`) | yes              |
+
+Per-service fields:
+
+| field     | default                     | description                                              |
+|-----------|-----------------------------|----------------------------------------------------------|
+| `type`    | —                           | `plain` / `ws` / `grpc` / `quic`                         |
+| `port`    | —                           | Public port (ws services may share a port, routed by path) |
+| `enabled` | `true`                      | Set `false` to keep the definition but not deploy it     |
+| `method`  | `2022-blake3-aes-256-gcm`   | Shadowsocks cipher (key length derived automatically)    |
+| `path`    | `/ws`                       | ws only: WebSocket path                                  |
+| `tunnel`  | `null`                      | ws only: `{ subdomain = "x" }` exposes it via Cloudflare Tunnel |
+
+Supporting components are derived, not configured:
+
+- **Caddy** is deployed when at least one `ws` service exists.
+- **cloudflared** runs one connector per service with a `tunnel` block.
+- **ACME wildcard certificate** and the **A record** `<subdomain>.<domain>` are created only
+  when a TLS/domain-based service is enabled. A `plain`-only deployment needs no Cloudflare at all.
+
+### Example `tfvars`
 
 ```hcl
-# ==============================================================================
-# GENERAL & PROVIDER SETTINGS
-# ==============================================================================
-
-# Target Google Cloud Project ID where infrastructure will be deployed
-gcp_project_id = "your-gcp-project-id"
-
-# Base domain name (managed via Cloudflare DNS)
-domain = "example.com"
-
-# Cloudflare credentials for DNS record management and Zero Trust tunnels
+domain                = "example.com"
+subdomain             = "edge"
 cloudflare_account_id = "your-cloudflare-account-id"
-cloudflare_api_token  = "your-cloudflare-api-token"
+email_address         = "admin@example.com"
 
-# Email address used for ACME / Let's Encrypt TLS certificate registration
-email_address = "admin@example.com"
-
-# DNS subdomains to bind to this deployment
-subdomain = "test2"
-
-# ==============================================================================
-# SERVICES CONFIGURATION
-# ==============================================================================
 /*
-  Cloudflare Default Proxied Ports Reference:
+  Cloudflare proxied ports:
   - HTTP:  80, 8080, 8880, 2052, 2082, 2086, 2095
   - HTTPS: 443, 2053, 2083, 2087, 2096, 8443
 */
 services = {
-  # Direct TLS service
-  tls = {
-    enabled     = false
-    method      = "2022-blake3-aes-256-gcm"
-    server_port = 80
-  }
+  direct = { type = "plain", port = 80 }
 
-  # WebSocket service routed via Cloudflare Tunnel
-  ws = {
-    enabled          = true
-    path             = "/ws"
-    method           = "2022-blake3-aes-256-gcm"
-    server_port      = 443
-    create_tunnel    = true
-    tunnel_subdomain = "test1"
+  ws-cdn = {
+    type   = "ws"
+    port   = 443
+    path   = "/ws"
+    tunnel = { subdomain = "cdn" }
   }
+  ws-alt = { type = "ws", port = 443, path = "/alt" } # shares 443 with ws-cdn
 
-  # gRPC transport service
-  grpc = {
-    enabled     = true
-    method      = "2022-blake3-aes-256-gcm"
-    server_port = 8443
-  }
-
-  # QUIC / UDP transport service
-  quic = {
-    enabled     = true
-    method      = "2022-blake3-aes-256-gcm"
-    server_port = 2053
-  }
-
-  # Cloudflare Tunnel daemon container
-  cloudflared = {
-    enabled = true
-  }
-
-  # Caddy reverse proxy web server container
-  caddy = {
-    enabled = true
-  }
+  grpc = { type = "grpc", port = 8443 }
+  quic = { type = "quic", port = 2053, enabled = false }
 }
 ```
+
+Secrets (`gcp_sa_key`, `cloudflare_api_token`) should be passed via `TF_VAR_*` environment variables.
+
+### Adding a new service type
+
+1. Add an entry to `local.service_types` in `services.tf` (plugin, mode, whether it needs domain/cert/Caddy).
+2. Add its server plugin options (`local.ss_server_configs`) and client plugin options (`local.client_plugin_opts`).
+3. Allow the type in the `services` validation in `variables.tf`, and add a case to `tests/`.
+
+### Code layout
+
+| file               | responsibility                                            |
+|--------------------|-----------------------------------------------------------|
+| `services.tf`      | Type catalog, normalized services, server configs, client URIs |
+| `compose.tf`       | Docker Compose document (built in HCL, rendered with `yamlencode`) |
+| `network.tf`       | VPC, firewall rules, static IP                            |
+| `compute.tf`       | Compute Engine VM                                         |
+| `certificate.tf`   | ACME wildcard certificate                                 |
+| `cloudflare.tf`    | DNS records and Zero Trust tunnels                        |
+| `secrets.tf`       | Passwords, Secret Manager, local exports                  |
+| `templates/`       | Caddyfile template and VM startup script                  |
+| `tests/`           | Offline `terraform test` cases with mocked providers      |
 
 ---
 
