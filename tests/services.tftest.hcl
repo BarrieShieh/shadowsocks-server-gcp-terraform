@@ -8,12 +8,12 @@ mock_provider "local" {}
 mock_provider "random" {}
 
 variables {
-  gcp_project_id = "demo-project"
-  gcp_sa_key     = "{}"
-  instance_name  = "demo"
-  domain         = "example.org"
-  subdomain      = "edge"
-  email_address  = "admin@example.org"
+  gcp_project_id        = "demo-project"
+  instance_name         = "demo"
+  domain                = "example.org"
+  subdomain             = "edge"
+  email_address         = "admin@example.org"
+  cloudflare_account_id = "test-account"
 }
 
 run "mixed_services" {
@@ -83,4 +83,28 @@ run "rejects_tunnel_on_non_ws" {
   }
 
   expect_failures = [var.services]
+}
+
+run "firewall_matches_service_protocols" {
+  command = plan
+
+  variables {
+    services = {
+      grpc = { type = "grpc", port = 8443 }
+      quic = { type = "quic", port = 2053 }
+    }
+  }
+
+  assert {
+    condition     = toset(keys(google_compute_firewall.rules)) == toset(["allow-ssh", "allow-icmp", "svc-grpc", "svc-quic"])
+    error_message = "Only baseline SSH/ICMP and per-service rules should exist."
+  }
+  assert {
+    condition     = [for a in google_compute_firewall.rules["svc-quic"].allow : a.protocol] == ["udp"]
+    error_message = "quic must only open UDP."
+  }
+  assert {
+    condition     = google_compute_firewall.rules["allow-ssh"].source_ranges == toset(["35.235.240.0/20"])
+    error_message = "SSH must default to the IAP range only."
+  }
 }

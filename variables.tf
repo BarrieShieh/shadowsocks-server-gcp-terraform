@@ -20,8 +20,9 @@ variable "zone" {
 }
 
 variable "gcp_sa_key" {
+  description = "Optional JSON key of a GCP service account. Leave null to use Application Default Credentials (gcloud ADC locally, Workload Identity Federation in CI)."
   type        = string
-  description = "The JSON key content of the GCP Service Account used for provider authentication."
+  default     = null
   sensitive   = true
 }
 # ==============================================================================
@@ -71,9 +72,9 @@ variable "acme_disable_complete_propagation" {
 # ==============================================================================
 
 variable "cloudflare_account_id" {
-  description = "Cloudflare Account ID associated with the target domain"
+  description = "Cloudflare Account ID associated with the target domain (required for domain-based services and tunnels)"
   type        = string
-  default     = "cloudflare_account_id"
+  default     = ""
 }
 
 variable "cloudflare_api_token" {
@@ -99,209 +100,14 @@ variable "auto_create_subnetworks" {
   default     = true
 }
 
-variable "default_firewall_rules" {
-  description = "Map of pre-configured GCP firewall rules exported or derived from GCP Console defaults"
-  type = map(object({
-    name               = string                      # Name of the firewall rule
-    enforcement_order  = optional(number, 1)         # Rule execution order
-    deployment_scope   = optional(string, "GLOBAL")  # Deployment scope
-    priority           = optional(number, 1000)      # Rule evaluation priority
-    description        = optional(string, null)      # Rule description
-    direction          = optional(string, "INGRESS") # Traffic direction: INGRESS or EGRESS
-    target_tags        = optional(list(string), [])  # Applied target network tags
-    source_ranges      = optional(list(string), [])  # IPv4/IPv6 source CIDR ranges
-    destination_ranges = optional(list(string), [])  # IPv4/IPv6 destination CIDR ranges
-    action             = optional(string, "ALLOW")   # Rule action: ALLOW or DENY
-    allow = optional(list(object({                   # Allowed protocols and ports configuration
-      protocol = string
-      ports    = optional(list(string), [])
-    })), [])
-  }))
-
-  default = {
-    clout-network = {
-      name               = "clout-network"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 1000
-      description        = "Allow access to all TCP and UDP"
-      direction          = "INGRESS"
-      target_tags        = []
-      source_ranges      = ["0.0.0.0/0"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "all"
-          ports    = []
-        }
-      ]
-    }
-    cloud = {
-      name               = "cloud"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 1000
-      description        = null
-      direction          = "EGRESS"
-      target_tags        = []
-      source_ranges      = []
-      destination_ranges = ["0.0.0.0/0"]
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "all"
-          ports    = []
-        }
-      ]
-    }
-    outline = {
-      name               = "outline"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 1000
-      description        = null
-      direction          = "INGRESS"
-      target_tags        = ["outline"]
-      source_ranges      = ["0.0.0.0/0"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "all"
-          ports    = []
-        }
-      ]
-    }
-    default-allow-icmp = {
-      name               = "default-allow-icmp"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 65534
-      description        = "Allow ICMP from anywhere"
-      direction          = "INGRESS"
-      target_tags        = []
-      source_ranges      = ["0.0.0.0/0"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "icmp"
-          ports    = []
-        }
-      ]
-    }
-    default-allow-rdp = {
-      name               = "default-allow-rdp"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 65534
-      description        = "Allow RDP from anywhere"
-      direction          = "INGRESS"
-      target_tags        = []
-      source_ranges      = ["0.0.0.0/0"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "tcp"
-          ports    = ["3389"]
-        }
-      ]
-    }
-    default-allow-ssh = {
-      name               = "default-allow-ssh"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 65534
-      description        = "Allow SSH from anywhere"
-      direction          = "INGRESS"
-      target_tags        = []
-      source_ranges      = ["0.0.0.0/0"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "tcp"
-          ports    = ["22"]
-        }
-      ]
-    }
-    default-allow-health-check = {
-      name              = "default-allow-health-check"
-      enforcement_order = 1
-      deployment_scope  = "GLOBAL"
-      priority          = 1000
-      description       = "Allow Google Cloud health checks over IPv4"
-      direction         = "INGRESS"
-      target_tags       = ["lb-health-check"]
-      source_ranges = [
-        "35.191.0.0/16",
-        "130.211.0.0/22",
-        "209.85.152.0/22",
-        "209.85.204.0/22"
-      ]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "tcp"
-          ports    = []
-        }
-      ]
-    }
-    default-allow-health-check-ipv6 = {
-      name              = "default-allow-health-check-ipv6"
-      enforcement_order = 1
-      deployment_scope  = "GLOBAL"
-      priority          = 1000
-      description       = "Allow Google Cloud health checks over IPv6"
-      direction         = "INGRESS"
-      target_tags       = ["lb-health-check"]
-      source_ranges = [
-        "2600:1901:8001::/48",
-        "2600:2d00:1:b029::/64"
-      ]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "tcp"
-          ports    = []
-        }
-      ]
-    }
-    default-allow-internal = {
-      name               = "default-allow-internal"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 65534
-      description        = "Allow internal traffic on the default network"
-      direction          = "INGRESS"
-      target_tags        = []
-      source_ranges      = ["10.128.0.0/9"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "tcp"
-          ports    = ["0-65535"]
-        },
-        {
-          protocol = "udp"
-          ports    = ["0-65535"]
-        },
-        {
-          protocol = "icmp"
-          ports    = []
-        }
-      ]
-    }
-  }
+variable "ssh_source_ranges" {
+  description = "CIDR ranges allowed to SSH (tcp/22) into the VM. Defaults to Google IAP TCP forwarding only (use `gcloud compute ssh --tunnel-through-iap`); set [] to disable SSH."
+  type        = list(string)
+  default     = ["35.235.240.0/20"]
 }
 
 variable "firewall_rules" {
-  description = "Map of user-defined custom firewall rule configurations"
+  description = "Additional custom firewall rules; a key matching a built-in rule (allow-ssh, allow-icmp, svc-<service>) overrides it"
   type = map(object({
     name               = optional(string)            # Optional: defaults to key name if omitted
     enforcement_order  = optional(number, 1)         # Rule execution order
@@ -327,9 +133,14 @@ variable "firewall_rules" {
 # ==============================================================================
 
 variable "instance_name" {
-  description = "Host name and GCP resource ID for the Compute Engine VM instance"
+  description = "Host name and GCP resource ID for the Compute Engine VM instance (also prefixes all resource names)"
   type        = string
   default     = "docker-compose-vm"
+
+  validation {
+    condition     = can(regex("^[a-z]([-a-z0-9]{0,28}[a-z0-9])?$", var.instance_name))
+    error_message = "instance_name must be a lowercase RFC1035 label of at most 30 characters."
+  }
 }
 
 variable "machine_type" {
@@ -454,7 +265,7 @@ variable "caddy_fallback_url" {
 }
 
 variable "cloudflared_version" {
-  description = "Container image tag for cloudflare/cloudflared (deployed only for tunnel-enabled services)"
+  description = "Container image tag for cloudflare/cloudflared (deployed only for tunnel-enabled services); pinned for reproducible deployments"
   type        = string
-  default     = "latest"
+  default     = "2026.12.2"
 }

@@ -27,20 +27,3 @@ resource "google_secret_manager_secret_version" "credentials_version" {
     uris      = local.shadowsocks_uris
   }))
 }
-
-# Local copies (owner read/write only) for convenience when running Terraform locally
-resource "local_sensitive_file" "passwords_json" {
-  count = length(local.services) > 0 ? 1 : 0
-
-  filename        = "${path.module}/configs/passwords.yaml"
-  file_permission = "0600"
-  content         = yamlencode(local.service_passwords)
-}
-
-resource "local_sensitive_file" "shadowsocks_uris" {
-  count = length(local.services) > 0 ? 1 : 0
-
-  filename        = "${path.module}/configs/shadowsocks_uris.yaml"
-  file_permission = "0600"
-  content         = yamlencode(local.shadowsocks_uris)
-}

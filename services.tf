@@ -19,9 +19,10 @@ locals {
     plain = {
       plugin       = null
       ss_mode      = "tcp_and_udp"
-      needs_domain = false # Requires var.domain / var.subdomain
-      needs_cert   = false # Requires the ACME wildcard certificate
-      via_caddy    = false # Published through Caddy instead of directly
+      needs_domain = false          # Requires var.domain / var.subdomain
+      needs_cert   = false          # Requires the ACME wildcard certificate
+      via_caddy    = false          # Published through Caddy instead of directly
+      protocols    = ["tcp", "udp"] # Public protocols opened in the firewall
     }
     # v2ray-plugin WebSocket; TLS terminated by Caddy, optional Cloudflare Tunnel.
     ws = {
@@ -30,6 +31,7 @@ locals {
       needs_domain = true
       needs_cert   = true
       via_caddy    = true
+      protocols    = ["tcp", "udp"]
     }
     # v2ray-plugin gRPC with TLS terminated by the plugin itself.
     grpc = {
@@ -38,6 +40,7 @@ locals {
       needs_domain = true
       needs_cert   = true
       via_caddy    = false
+      protocols    = ["tcp"]
     }
     # v2ray-plugin QUIC (UDP) with TLS; UDP relay disabled to avoid port clash.
     quic = {
@@ -46,6 +49,7 @@ locals {
       needs_domain = true
       needs_cert   = true
       via_caddy    = false
+      protocols    = ["udp"]
     }
   }
 
@@ -99,11 +103,11 @@ locals {
       },
       s.plugin == null ? {} : {
         plugin = s.plugin
-        plugin_opts = lookup({
+        plugin_opts = {
           ws   = "server;path=${s.path}"
           grpc = "server;mode=grpc;tls;host=${local.domain_host};cert=${local.cert_path};key=${local.key_path}"
           quic = "server;mode=quic;host=${local.domain_host};cert=${local.cert_path};key=${local.key_path}"
-        }, s.type)
+        }[s.type]
       }
     )
   }

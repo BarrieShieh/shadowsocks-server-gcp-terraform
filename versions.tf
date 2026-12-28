@@ -3,8 +3,8 @@
 # ==============================================================================
 
 terraform {
-  # Enforce minimum required Terraform CLI version
-  required_version = ">= 1.5.0"
+  # 1.7+ for mock providers in `terraform test`; CI pins the exact version
+  required_version = ">= 1.7.0, < 2.0.0"
   cloud {
     workspaces {
       tags = ["statefile"]
@@ -24,7 +24,8 @@ terraform {
       version = "~> 3.5"
     }
 
-    # Local provider for writing sensitive outputs to local files
+    # Local provider: no longer used by any resource. Kept so that local_* resources
+    # still recorded in existing state can be removed cleanly; drop after one apply.
     local = {
       source  = "hashicorp/local"
       version = "~> 2.4"

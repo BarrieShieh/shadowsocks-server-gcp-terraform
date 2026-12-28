@@ -6,6 +6,13 @@ data "cloudflare_zone" "domain" {
   count      = local.needs_domain || length(local.tunnel_services) > 0 ? 1 : 0
   account_id = var.cloudflare_account_id
   name       = var.domain
+
+  lifecycle {
+    precondition {
+      condition     = var.domain != "" && var.cloudflare_account_id != ""
+      error_message = "domain and cloudflare_account_id are required for domain-based services (ws/grpc/quic) and tunnels."
+    }
+  }
 }
 
 # A record <subdomain>.<domain> -> VM, used by domain-based services (ws/grpc/quic)

@@ -27,7 +27,7 @@ locals {
         )
       },
       # Services behind Caddy are reachable only on the internal compose network
-      s.via_caddy ? {} : { ports = ["${s.port}:${s.port}/tcp", "${s.port}:${s.port}/udp"] }
+      s.via_caddy ? {} : { ports = [for proto in s.protocols : "${s.port}:${s.port}/${proto}"] }
     )
   }
 

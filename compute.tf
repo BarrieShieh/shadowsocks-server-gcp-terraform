@@ -34,4 +34,17 @@ resource "google_compute_instance" "app_vm" {
 
   # Installs Docker and starts the compose stack on every boot
   metadata_startup_script = file("${path.module}/templates/startup.sh")
+
+  lifecycle {
+    # Each instance must have its own state (workspace "<project>-<instance>"). Deploying an
+    # instance into another instance's workspace would plan to replace that instance.
+    precondition {
+      condition = (
+        terraform.workspace == "default" ||
+        terraform.workspace == var.instance_name ||
+        endswith(terraform.workspace, "-${var.instance_name}")
+      )
+      error_message = "Workspace \"${terraform.workspace}\" does not belong to instance \"${var.instance_name}\". Use a dedicated workspace named \"<project>-${var.instance_name}\"."
+    }
+  }
 }

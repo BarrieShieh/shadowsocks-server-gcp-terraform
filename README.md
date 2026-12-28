@@ -93,7 +93,21 @@ services = {
 }
 ```
 
-Secrets (`gcp_sa_key`, `cloudflare_api_token`) should be passed via `TF_VAR_*` environment variables.
+Secrets are never stored in `tfvars`: GCP authentication uses Application Default Credentials
+(`gcloud auth application-default login` locally, Workload Identity Federation in CI), and
+`cloudflare_api_token` is passed via the `TF_VAR_cloudflare_api_token` environment variable.
+
+### Firewall
+
+Only the following ingress is opened; GCP's implied rules deny everything else:
+
+- `allow-ssh`: tcp/22 from `ssh_source_ranges` (default: IAP range `35.235.240.0/20` only, so SSH
+  goes through `gcloud compute ssh --tunnel-through-iap`). Set `ssh_source_ranges = []` to disable SSH.
+- `allow-icmp`: ping.
+- `svc-<name>`: each service's public port, limited to the protocols of its type
+  (`plain`/`ws`: tcp+udp, `grpc`: tcp, `quic`: udp).
+
+Extra rules or overrides (same key) can be added with `firewall_rules`.
 
 ### Adding a new service type
 
@@ -134,8 +148,13 @@ gcloud auth application-default set-quota-project <project-id>
 # Initialize Terraform modules and providers
 terraform init
 
-# Provision resources using the customized configuration file
-terraform apply -var-file=configs/prod.tfvars --auto-approve
+# Review the plan, then apply exactly the reviewed plan
+terraform plan -var-file=configs/prod.tfvars -out=tfplan
+terraform apply tfplan
+
+# Fetch client connection URIs (also stored in Secret Manager as <instance_name>-credentials)
+terraform output -json shadowsocks_uris
+gcloud secrets versions access latest --secret=<instance_name>-credentials
 
 # Authenticate user account for Compute Engine operations
 gcloud auth login
@@ -144,11 +163,60 @@ gcloud auth login
 gcloud config set project <project-id>
 
 # SSH into the deployed VM instance
-gcloud compute ssh --zone=us-west1-c docker-compose-vm
+gcloud compute ssh --zone=us-west1-c --tunnel-through-iap docker-compose-vm
 
-# View startup script execution logs in real time
+# View startup script (Docker installation) logs
 sudo journalctl -u google-startup-scripts.service -f
+
+# View compose-sync logs: the stack is redeployed automatically whenever
+# `terraform apply` changes the compose metadata (new services, renewed certificate)
+sudo journalctl -u compose-sync.service -f
 ```
+
+> The ACME certificate is renewed by `terraform apply` once it is within 30 days of
+> expiry, so run `apply` at least monthly (e.g. a scheduled plan/apply workflow).
+
+---
+
+## CI/CD (`deploy-ss` workflow in the configuration repository)
+
+`checks` (fmt / validate / `terraform test`, no secrets) → `plan` (summary in the job page,
+encrypted plan artifact) → `apply` (waits for approval on the `<project>-apply` environment and
+applies exactly the reviewed plan). Every instance gets its own Terraform Cloud workspace
+`<project>-<instance>`; the configuration refuses to run in a workspace of another instance.
+
+One-time setup:
+
+1. **Workload Identity Federation** (replaces the long-lived `GCP_SA_KEY`):
+
+   ```bash
+   PROJECT_ID=cloud-162606
+   PROJECT_NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
+   REPO=<owner>/shadowsocks-server-gcp-configurations
+   SA=<deployer-sa>@$PROJECT_ID.iam.gserviceaccount.com   # needs roles/compute.admin + roles/secretmanager.admin
+
+   gcloud iam workload-identity-pools create github --project=$PROJECT_ID --location=global
+   gcloud iam workload-identity-pools providers create-oidc github-actions \
+     --project=$PROJECT_ID --location=global --workload-identity-pool=github \
+     --issuer-uri=https://token.actions.githubusercontent.com \
+     --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository \
+     --attribute-condition="assertion.repository=='$REPO' && assertion.sub.startsWith('repo:$REPO:environment:')"
+   gcloud iam service-accounts add-iam-policy-binding $SA --project=$PROJECT_ID \
+     --role=roles/iam.workloadIdentityUser \
+     --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
+   ```
+
+   Then set repository **variables** `GCP_WORKLOAD_IDENTITY_PROVIDER`
+   (`projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github/providers/github-actions`)
+   and `GCP_SERVICE_ACCOUNT` (`$SA`), and delete the `GCP_SA_KEY` secret and the key itself.
+   Until the variables are set, the workflow falls back to `GCP_SA_KEY`.
+
+2. **Secrets:** `CLOUDFLARE_API_TOKEN`, `TF_API_TOKEN`, `PAT`, and `TF_PLAN_PASSPHRASE`
+   (random string used to encrypt the plan artifact, e.g. `openssl rand -base64 32`).
+   Store them as repository secrets, or in both environments below.
+3. **Environments:** `<project>` (plan) and `<project>-apply` with **Required reviewers** (apply).
+4. **Terraform Cloud:** set the organization's *Default Execution Mode* to **Local**, because new
+   per-instance workspaces are created automatically and credentials come from the runner.
 
 ---
 
@@ -157,10 +225,10 @@ sudo journalctl -u google-startup-scripts.service -f
 To avoid ongoing GCP charges, you can remove all infrastructure managed by this project:
 
 ```bash
-terraform destroy -var-file=configs/prod.tfvars
+# Review every resource that will be deleted before confirming
+terraform plan -destroy -var-file=configs/prod.tfvars -out=destroy.tfplan
+terraform apply destroy.tfplan
 ```
-
-Confirm with `yes` when prompted.
 
 ---
 
