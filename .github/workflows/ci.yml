@@ -129,4 +129,3 @@ jobs:
         run: |
           gh release create "$NEXT" --target "$GITHUB_SHA" --title "$NEXT" --generate-notes
           echo "### 🚀 Released $NEXT" >> "$GITHUB_STEP_SUMMARY"
-
