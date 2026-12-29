@@ -1,0 +1,29 @@
+name: PR Labels
+
+# Required status check: every pull request to main must declare its version bump with exactly
+# one label. The CI workflow's release job reads it after the merge.
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  release-label:
+    name: Release label
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require exactly one release label
+        env:
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          matches='[.[] | select(test("^release:(major|minor|patch|skip)$"))]'
+          count=$(jq "$matches | length" <<<"$LABELS")
+          found=$(jq -r "$matches | join(\", \")" <<<"$LABELS")
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Add exactly one label: release:major, release:minor, release:patch or release:skip (found: ${found:-none})"
+            exit 1
+          fi
+          echo "Release type: ${found#release:}"

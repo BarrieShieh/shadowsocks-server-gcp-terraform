@@ -1,0 +1,9 @@
+# Categories for automatically generated release notes (gh release create --generate-notes)
+changelog:
+  categories:
+    - title: 💥 Breaking changes
+      labels: [release:major]
+    - title: ✨ Features
+      labels: [release:minor]
+    - title: 🐛 Fixes & maintenance
+      labels: ["*"]
