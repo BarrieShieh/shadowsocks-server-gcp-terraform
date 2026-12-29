@@ -59,7 +59,9 @@ You need: a GCP project with billing, an HCP Terraform organization, a GitHub ac
 ### 1. Google Cloud
 
 **Enable APIs** (*APIs & Services → Library*): Compute Engine, Secret Manager, IAM Service Account
-Credentials, Security Token Service, Cloud Identity-Aware Proxy.
+Credentials, Security Token Service, Cloud Identity-Aware Proxy. **IAM Service Account Credentials**
+and **Security Token Service** are required by Workload Identity Federation; without them the
+pipeline cannot impersonate the deployer service account.
 
 ```bash
 gcloud services enable compute.googleapis.com secretmanager.googleapis.com \
@@ -295,13 +297,26 @@ asking for approval.
 
 ### Client credentials
 
+Passwords and SIP002 `ss://` URIs are stored only in Secret Manager (`<instance>-credentials`); they
+never appear in workflow logs or artifacts (GitHub shows them as `***`). The apply run's summary
+lists the non-sensitive outputs (`vm_external_ip`, `service_endpoints`) and the command below.
+
 ```bash
-gcloud secrets versions access latest --secret=<instance>-credentials --project=<PROJECT_ID>
+SECRET=<instance>-credentials PROJECT=<PROJECT_ID>
+
+# All URIs (requires yq: brew install yq)
+gcloud secrets versions access latest --secret=$SECRET --project=$PROJECT | yq '.uris'
+
+# One URI, e.g. the "ws" service
+gcloud secrets versions access latest --secret=$SECRET --project=$PROJECT | yq -r '.uris.ws'
+
+# As a QR code for mobile clients (requires qrencode: brew install qrencode)
+gcloud secrets versions access latest --secret=$SECRET --project=$PROJECT | yq -r '.uris.ws' | qrencode -t ansiutf8
 ```
 
-returns the passwords and SIP002 `ss://` URIs (importable into Shadowsocks clients). The apply run
-shows the non-secret outputs (`vm_external_ip`, `service_endpoints`) on its summary page and also
-uploads `terraform output -json`, **including secrets**, as an artifact kept for one day.
+Reading requires `roles/secretmanager.secretAccessor` (included in project Owner) and is recorded in
+Cloud Audit Logs. In the console: *Security → Secret Manager → `<instance>-credentials` → Versions →
+⋮ → View secret value*.
 
 ---
 
