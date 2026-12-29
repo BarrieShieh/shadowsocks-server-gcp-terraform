@@ -20,19 +20,14 @@ variable "zone" {
 }
 
 variable "gcp_sa_key" {
+  description = "Optional JSON key of a GCP service account. Leave null to use Application Default Credentials (gcloud ADC locally, Workload Identity Federation in CI)."
   type        = string
-  description = "The JSON key content of the GCP Service Account used for provider authentication."
+  default     = null
   sensitive   = true
 }
 # ==============================================================================
 # 2. DOMAIN, DNS & ACME SETTINGS
 # ==============================================================================
-variable "enable_cloudflare" {
-  type        = bool
-  description = "Flag to enable or disable Cloudflare integration for DNS and Zero Trust tunnels"
-  default     = true
-}
-
 variable "domain" {
   description = "Primary domain name managed via Cloudflare"
   type        = string
@@ -40,9 +35,15 @@ variable "domain" {
 }
 
 variable "subdomain" {
-  description = "subdomain to associate with DNS A records pointing to the VM"
+  description = "Subdomain of the A record pointing to the VM; used by domain-based services (ws/grpc/quic)"
   type        = string
   default     = ""
+}
+
+variable "dns_proxied" {
+  description = "Whether the VM A record is proxied through Cloudflare (orange cloud)"
+  type        = bool
+  default     = true
 }
 
 variable "email_address" {
@@ -71,9 +72,9 @@ variable "acme_disable_complete_propagation" {
 # ==============================================================================
 
 variable "cloudflare_account_id" {
-  description = "Cloudflare Account ID associated with the target domain"
+  description = "Cloudflare Account ID associated with the target domain (required for domain-based services and tunnels)"
   type        = string
-  default     = "cloudflare_account_id"
+  default     = ""
 }
 
 variable "cloudflare_api_token" {
@@ -99,209 +100,14 @@ variable "auto_create_subnetworks" {
   default     = true
 }
 
-variable "default_firewall_rules" {
-  description = "Map of pre-configured GCP firewall rules exported or derived from GCP Console defaults"
-  type = map(object({
-    name               = string                      # Name of the firewall rule
-    enforcement_order  = optional(number, 1)         # Rule execution order
-    deployment_scope   = optional(string, "GLOBAL")  # Deployment scope
-    priority           = optional(number, 1000)      # Rule evaluation priority
-    description        = optional(string, null)      # Rule description
-    direction          = optional(string, "INGRESS") # Traffic direction: INGRESS or EGRESS
-    target_tags        = optional(list(string), [])  # Applied target network tags
-    source_ranges      = optional(list(string), [])  # IPv4/IPv6 source CIDR ranges
-    destination_ranges = optional(list(string), [])  # IPv4/IPv6 destination CIDR ranges
-    action             = optional(string, "ALLOW")   # Rule action: ALLOW or DENY
-    allow = optional(list(object({                   # Allowed protocols and ports configuration
-      protocol = string
-      ports    = optional(list(string), [])
-    })), [])
-  }))
-
-  default = {
-    clout-network = {
-      name               = "clout-network"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 1000
-      description        = "Allow access to all TCP and UDP"
-      direction          = "INGRESS"
-      target_tags        = []
-      source_ranges      = ["0.0.0.0/0"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "all"
-          ports    = []
-        }
-      ]
-    }
-    cloud = {
-      name               = "cloud"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 1000
-      description        = null
-      direction          = "EGRESS"
-      target_tags        = []
-      source_ranges      = []
-      destination_ranges = ["0.0.0.0/0"]
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "all"
-          ports    = []
-        }
-      ]
-    }
-    outline = {
-      name               = "outline"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 1000
-      description        = null
-      direction          = "INGRESS"
-      target_tags        = ["outline"]
-      source_ranges      = ["0.0.0.0/0"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "all"
-          ports    = []
-        }
-      ]
-    }
-    default-allow-icmp = {
-      name               = "default-allow-icmp"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 65534
-      description        = "Allow ICMP from anywhere"
-      direction          = "INGRESS"
-      target_tags        = []
-      source_ranges      = ["0.0.0.0/0"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "icmp"
-          ports    = []
-        }
-      ]
-    }
-    default-allow-rdp = {
-      name               = "default-allow-rdp"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 65534
-      description        = "Allow RDP from anywhere"
-      direction          = "INGRESS"
-      target_tags        = []
-      source_ranges      = ["0.0.0.0/0"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "tcp"
-          ports    = ["3389"]
-        }
-      ]
-    }
-    default-allow-ssh = {
-      name               = "default-allow-ssh"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 65534
-      description        = "Allow SSH from anywhere"
-      direction          = "INGRESS"
-      target_tags        = []
-      source_ranges      = ["0.0.0.0/0"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "tcp"
-          ports    = ["22"]
-        }
-      ]
-    }
-    default-allow-health-check = {
-      name              = "default-allow-health-check"
-      enforcement_order = 1
-      deployment_scope  = "GLOBAL"
-      priority          = 1000
-      description       = "Allow Google Cloud health checks over IPv4"
-      direction         = "INGRESS"
-      target_tags       = ["lb-health-check"]
-      source_ranges = [
-        "35.191.0.0/16",
-        "130.211.0.0/22",
-        "209.85.152.0/22",
-        "209.85.204.0/22"
-      ]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "tcp"
-          ports    = []
-        }
-      ]
-    }
-    default-allow-health-check-ipv6 = {
-      name              = "default-allow-health-check-ipv6"
-      enforcement_order = 1
-      deployment_scope  = "GLOBAL"
-      priority          = 1000
-      description       = "Allow Google Cloud health checks over IPv6"
-      direction         = "INGRESS"
-      target_tags       = ["lb-health-check"]
-      source_ranges = [
-        "2600:1901:8001::/48",
-        "2600:2d00:1:b029::/64"
-      ]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "tcp"
-          ports    = []
-        }
-      ]
-    }
-    default-allow-internal = {
-      name               = "default-allow-internal"
-      enforcement_order  = 1
-      deployment_scope   = "GLOBAL"
-      priority           = 65534
-      description        = "Allow internal traffic on the default network"
-      direction          = "INGRESS"
-      target_tags        = []
-      source_ranges      = ["10.128.0.0/9"]
-      destination_ranges = []
-      action             = "ALLOW"
-      allow = [
-        {
-          protocol = "tcp"
-          ports    = ["0-65535"]
-        },
-        {
-          protocol = "udp"
-          ports    = ["0-65535"]
-        },
-        {
-          protocol = "icmp"
-          ports    = []
-        }
-      ]
-    }
-  }
+variable "ssh_source_ranges" {
+  description = "CIDR ranges allowed to SSH (tcp/22) into the VM. Defaults to Google IAP TCP forwarding only (use `gcloud compute ssh --tunnel-through-iap`); set [] to disable SSH."
+  type        = list(string)
+  default     = ["35.235.240.0/20"]
 }
 
 variable "firewall_rules" {
-  description = "Map of user-defined custom firewall rule configurations"
+  description = "Additional custom firewall rules; a key matching a built-in rule (allow-ssh, allow-icmp, svc-<service>) overrides it"
   type = map(object({
     name               = optional(string)            # Optional: defaults to key name if omitted
     enforcement_order  = optional(number, 1)         # Rule execution order
@@ -327,9 +133,14 @@ variable "firewall_rules" {
 # ==============================================================================
 
 variable "instance_name" {
-  description = "Host name and GCP resource ID for the Compute Engine VM instance"
+  description = "Host name and GCP resource ID for the Compute Engine VM instance (also prefixes all resource names)"
   type        = string
   default     = "docker-compose-vm"
+
+  validation {
+    condition     = can(regex("^[a-z]([-a-z0-9]{0,28}[a-z0-9])?$", var.instance_name))
+    error_message = "instance_name must be a lowercase RFC1035 label of at most 30 characters."
+  }
 }
 
 variable "machine_type" {
@@ -376,29 +187,85 @@ variable "boot_disk_type" {
 # 7. PROXY SERVICES & APPLICATION CONFIGURATIONS
 # ==============================================================================
 
+variable "services" {
+  description = <<-EOT
+    Shadowsocks endpoints to deploy, keyed by a unique name. The name is used for
+    the container, firewall rule / network tag and tunnel, so several services of
+    the same type can coexist. Supported types (see local.service_types):
+      plain - raw Shadowsocks, clients connect by IP
+      ws    - v2ray-plugin WebSocket behind Caddy TLS, optional Cloudflare Tunnel
+      grpc  - v2ray-plugin gRPC with TLS
+      quic  - v2ray-plugin QUIC with TLS
+  EOT
+  type = map(object({
+    type    = string
+    port    = number
+    enabled = optional(bool, true)
+    method  = optional(string, "2022-blake3-aes-256-gcm")
+    path    = optional(string, "/ws")                  # ws only: WebSocket path
+    tunnel  = optional(object({ subdomain = string })) # ws only: expose via Cloudflare Tunnel
+  }))
+  default = {}
+
+  validation {
+    condition     = alltrue([for s in values(var.services) : contains(["plain", "ws", "grpc", "quic"], s.type)])
+    error_message = "Service type must be one of: plain, ws, grpc, quic."
+  }
+
+  validation {
+    condition = alltrue([
+      for name in keys(var.services) :
+      can(regex("^[a-z]([-a-z0-9]{0,30}[a-z0-9])?$", name)) && name != "caddy" && !startswith(name, "cloudflared")
+    ])
+    error_message = "Service names must be lowercase RFC1035 labels (a-z, 0-9, '-'), and must not be 'caddy' or start with 'cloudflared'."
+  }
+
+  validation {
+    condition     = alltrue([for s in values(var.services) : s.tunnel == null || s.type == "ws"])
+    error_message = "Only ws services support 'tunnel'."
+  }
+
+  validation {
+    condition     = alltrue([for s in values(var.services) : startswith(s.path, "/")])
+    error_message = "Service 'path' must start with '/'."
+  }
+
+  # A public port may only be shared by ws services (they are multiplexed by path in Caddy)
+  validation {
+    condition = alltrue([
+      for port, types in { for s in values(var.services) : tostring(s.port) => s.type... if s.enabled } :
+      length(types) == 1 || alltrue([for t in types : t == "ws"])
+    ])
+    error_message = "Each port may be used by only one service, unless all services on it are of type ws."
+  }
+}
+
 variable "ss_version" {
-  description = "Container image tag or version string for Shadowsocks-rust deployment"
+  description = "Container image tag for teddysun/shadowsocks-rust"
   type        = string
   default     = "1.24.0"
 }
 
-variable "services" {
-  description = "Map of proxy services and their protocol deployment specifications"
-  type = map(object({
-    enabled          = bool
-    path             = optional(string, "")
-    method           = optional(string, "2022-blake3-aes-256-gcm")
-    server_port      = optional(number, 9000)
-    create_tunnel    = optional(bool, false)
-    tunnel_subdomain = optional(string, "")
-  }))
+variable "ss_nameserver" {
+  description = "DNS server used by shadowsocks-rust to resolve target hosts"
+  type        = string
+  default     = "8.8.8.8"
+}
 
-  default = {}
+variable "caddy_version" {
+  description = "Container image tag for Caddy (deployed only when a ws service exists)"
+  type        = string
+  default     = "2"
+}
 
-  validation {
-    condition = length(setsubtract(keys(var.services), [
-      "ws", "quic", "grpc", "tls", "cloudflared", "caddy"
-    ])) == 0
-    error_message = "Invalid service key detected. Allowed keys are: 'ws', 'quic', 'grpc', 'tls', 'cloudflared', 'caddy'."
-  }
+variable "caddy_fallback_url" {
+  description = "Upstream that Caddy reverse-proxies non-proxy requests to, disguising the server as a regular website"
+  type        = string
+  default     = "https://example.com"
+}
+
+variable "cloudflared_version" {
+  description = "Container image tag for cloudflare/cloudflared (deployed only for tunnel-enabled services); pinned for reproducible deployments"
+  type        = string
+  default     = "2026.12.2"
 }

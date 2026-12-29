@@ -4,10 +4,9 @@
 # Local directory containing downloaded provider plugins and modules
 .terraform/
 
-# Terraform dependency lock file
-# Note: Keep this file commented out to commit .terraform.lock.hcl to version control,
-# ensuring consistent provider versions across environments.
-.terraform.lock.hcl
+# Terraform dependency lock file (.terraform.lock.hcl) is committed intentionally so
+# local and CI runs resolve identical provider versions. Update it with:
+#   terraform providers lock -platform=linux_amd64 -platform=darwin_arm64
 
 # Sensitive state files containing infrastructure attributes and secrets
 *.tfstate
