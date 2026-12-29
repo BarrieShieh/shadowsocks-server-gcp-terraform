@@ -1,0 +1,131 @@
+name: CI
+
+# checks:  fmt, validate, tflint, terraform test (mocked providers) on every pushed commit.
+# release: on pushes to main (i.e. merged pull requests), after checks pass, publishes vX.Y.Z.
+#          The bump comes from the merged PR's label: release:major | minor | patch | skip
+#          (enforced by pr-labels.yml). Release note categories: .github/release.yml.
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["**"]
+  # Fork PRs do not trigger `push` here; same-repository PRs are already covered by `push`
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Never cancel a run on main: it may be publishing a release
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  TFLINT_VERSION: v0.66.0
+
+jobs:
+  checks:
+    name: Checks
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    env:
+      TF_IN_AUTOMATION: "true"
+      TF_INPUT: "false"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Read Terraform version
+        id: tf
+        run: echo "version=$(tr -d '[:space:]' < .terraform-version)" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ steps.tf.outputs.version }}
+          terraform_wrapper: false
+
+      - name: Setup TFLint
+        uses: terraform-linters/setup-tflint@6ffdbaa3be476b3431f7275c26966ef32ff60337 # v6.3.2
+        with:
+          tflint_version: ${{ env.TFLINT_VERSION }}
+
+      - name: Terraform Format
+        run: terraform fmt -check -recursive -diff
+
+      - name: Terraform Init (no backend)
+        run: terraform init -backend=false
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: TFLint
+        run: |
+          tflint --init
+          tflint --format=compact
+
+      - name: Terraform Test
+        run: terraform test
+
+  release:
+    name: Release
+    needs: checks
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create tag + release
+      pull-requests: read # find the merged PR and its labels
+    concurrency:
+      group: release # serialize version computation across merges
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # all tags, to find the latest version
+
+      - name: Determine version bump
+        id: bump
+        run: |
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+                 --jq '[.[] | select(.merged_at != null)][0] // empty')
+          if [ -z "$pr" ]; then
+            echo "::notice::$GITHUB_SHA is not the result of a merged pull request; no release"
+            echo "bump=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          number=$(jq -r '.number' <<<"$pr")
+          bump=$(jq -r '[.labels[].name | select(test("^release:(major|minor|patch|skip)$"))] | first // "" | sub("^release:"; "")' <<<"$pr")
+          if [ -z "$bump" ]; then
+            echo "::error::Merged PR #$number has no release:major|minor|patch|skip label"; exit 1
+          fi
+          [ "$bump" = "skip" ] && { echo "::notice::PR #$number is labeled release:skip; no release"; bump=""; }
+          echo "PR #$number -> ${bump:-skip}"
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+
+      - name: Compute next version
+        id: version
+        if: ${{ steps.bump.outputs.bump != '' }}
+        env:
+          BUMP: ${{ steps.bump.outputs.bump }}
+        run: |
+          latest=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n1)
+          IFS=. read -r major minor patch <<<"${latest:-v0.0.0}"
+          major=${major#v}
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+          esac
+          next="v$major.$minor.$patch"
+          echo "${latest:-<none>} -> $next ($BUMP)"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub release
+        if: ${{ steps.bump.outputs.bump != '' }}
+        env:
+          NEXT: ${{ steps.version.outputs.next }}
+        run: |
+          gh release create "$NEXT" --target "$GITHUB_SHA" --title "$NEXT" --generate-notes
+          echo "### 🚀 Released $NEXT" >> "$GITHUB_STEP_SUMMARY"
