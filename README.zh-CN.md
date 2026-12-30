@@ -114,6 +114,7 @@ services = {
 | `region` / `zone` | `us-west1` / `us-west1-c` | 虚拟机位置 |
 | `machine_type` | `e2-micro` | 虚拟机规格 |
 | `network_tier` | `STANDARD` | `STANDARD` 或 `PREMIUM` |
+| `public_ip_generation` | `0` | 增大该值即可为虚拟机更换新的静态公网 IP（见[运维](#运维)） |
 | `enable_deletion_protection` | `false` | 开启虚拟机删除保护 |
 | `acme_server_url` | Let's Encrypt **staging** | 使用 `https://acme-v02.api.letsencrypt.org/directory` 获取受信任证书。使用 staging 时，客户端 URI 会带上 `allowInsecure=true` |
 | `dns_proxied` | `true` | A 记录是否经过 Cloudflare 代理 |
@@ -246,6 +247,10 @@ sudo docker compose -f /opt/app/docker-compose.yml ps
   文件应用到运行中的虚拟机。
 - **证书续期**：当 Let's Encrypt 证书距离过期不足 30 天时，`terraform apply` 会自动续期。请至少
   每月执行一次 `apply`。
+- **更换公网 IP**（例如当前 IP 被封锁）：在 tfvars 文件中增大 `public_ip_generation`（`0` → `1` → `2` …）
+  后执行 plan/apply。Terraform 会先申请新的静态 IP，原地将虚拟机切换到新 IP（中断数秒，无需重启），
+  再释放旧 IP。Cloudflare A 记录和 `shadowsocks_uris` 会自动更新；通过 IP 直连的 `plain` 客户端需要
+  重新导入新的 URI。旧 IP 释放后无法找回。
 
 ---
 

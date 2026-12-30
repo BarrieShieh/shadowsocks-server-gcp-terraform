@@ -94,6 +94,17 @@ variable "network_tier" {
   default     = "STANDARD"
 }
 
+variable "public_ip_generation" {
+  description = "Generation number of the VM's static public IP. Increase it (e.g. 0 -> 1) and apply to swap in a new IP; the DNS record and client URIs follow automatically."
+  type        = number
+  default     = 0
+
+  validation {
+    condition     = var.public_ip_generation >= 0 && floor(var.public_ip_generation) == var.public_ip_generation
+    error_message = "public_ip_generation must be a non-negative integer."
+  }
+}
+
 variable "auto_create_subnetworks" {
   description = "When set to true, automatically provisions default subnets across all GCP regions"
   type        = bool

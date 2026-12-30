@@ -89,9 +89,16 @@ resource "google_compute_firewall" "rules" {
   }
 }
 
-# Static public IP for stable DNS records and client URIs
+# Static public IP for stable DNS records and client URIs.
+# Bumping var.public_ip_generation changes the name, which forces a new address. The new address
+# is reserved first, the VM's access config is switched to it in place, then the old one is
+# released (generation 0 keeps the original name, so existing deployments are unaffected).
 resource "google_compute_address" "vm_static_ip" {
-  name         = "${var.instance_name}-static-ip"
+  name         = var.public_ip_generation == 0 ? "${var.instance_name}-static-ip" : "${var.instance_name}-static-ip-${var.public_ip_generation}"
   region       = var.region
   network_tier = var.network_tier
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }

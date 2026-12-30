@@ -126,3 +126,41 @@ run "firewall_matches_service_protocols" {
     error_message = "SSH must default to the IAP range only."
   }
 }
+
+run "public_ip_generation_renames_address" {
+  command = plan
+
+  variables {
+    services = { direct = { type = "plain", port = 80 } }
+  }
+
+  assert {
+    condition     = google_compute_address.vm_static_ip.name == "demo-static-ip"
+    error_message = "Generation 0 must keep the original address name."
+  }
+}
+
+run "public_ip_generation_bumped" {
+  command = plan
+
+  variables {
+    services             = { direct = { type = "plain", port = 80 } }
+    public_ip_generation = 2
+  }
+
+  assert {
+    condition     = google_compute_address.vm_static_ip.name == "demo-static-ip-2"
+    error_message = "A bumped generation must produce a new address name (forcing a new IP)."
+  }
+}
+
+run "public_ip_generation_rejects_negative" {
+  command = plan
+
+  variables {
+    services             = { direct = { type = "plain", port = 80 } }
+    public_ip_generation = -1
+  }
+
+  expect_failures = [var.public_ip_generation]
+}
