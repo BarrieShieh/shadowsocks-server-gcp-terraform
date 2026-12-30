@@ -119,6 +119,7 @@ on a non-`ws` service, missing domain) fail at plan time.
 | `region` / `zone` | `us-west1` / `us-west1-c` | VM location |
 | `machine_type` | `e2-micro` | VM size |
 | `network_tier` | `STANDARD` | `STANDARD` or `PREMIUM` |
+| `public_ip_generation` | `0` | Increase to swap the VM's static IP for a new one (see [Operations](#operations)) |
 | `enable_deletion_protection` | `false` | Protect the VM against deletion |
 | `acme_server_url` | Let's Encrypt **staging** | Use `https://acme-v02.api.letsencrypt.org/directory` for a trusted certificate. With staging, client URIs include `allowInsecure=true` |
 | `dns_proxied` | `true` | Proxy the A record through Cloudflare |
@@ -257,6 +258,11 @@ sudo docker compose -f /opt/app/docker-compose.yml ps
   new compose file on the running VM within seconds.
 - **Certificate renewal**: `terraform apply` renews the Let's Encrypt certificate once it is within
   30 days of expiry. Run `apply` at least monthly.
+- **Changing the public IP** (e.g. the current IP is blocked): increase `public_ip_generation` in the
+  tfvars file (`0` → `1` → `2` …) and run plan/apply. Terraform reserves a new static IP, switches
+  the VM to it in place (a few seconds of downtime, no reboot), then releases the old one. The
+  Cloudflare A record and `shadowsocks_uris` update automatically; `plain` clients connecting by IP
+  must import the new URI. The old IP cannot be recovered once released.
 
 ---
 
