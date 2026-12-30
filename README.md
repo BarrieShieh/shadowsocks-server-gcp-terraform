@@ -53,12 +53,11 @@ names.
 ### Example
 
 ```hcl
-gcp_project_id        = "my-gcp-project"
-domain                = "example.com"
-subdomain             = "edge"                 # A record edge.example.com -> VM
-cloudflare_account_id = "<cloudflare-account-id>"
-email_address         = "admin@example.com"    # Let's Encrypt account
-acme_server_url       = "https://acme-v02.api.letsencrypt.org/directory" # default is staging
+gcp_project_id  = "my-gcp-project"
+domain          = "example.com"
+subdomain       = "edge"                                           # A record edge.example.com -> VM
+email_address   = "admin@example.com"                              # Let's Encrypt account
+acme_server_url = "https://acme-v02.api.letsencrypt.org/directory" # default is staging
 
 /*
   Cloudflare proxied ports:
@@ -80,6 +79,10 @@ services = {
   quic = { type = "quic", port = 2053, enabled = false }
 }
 ```
+
+The Cloudflare account ID and API token belong to the Cloudflare account, not to a deployment, and are
+passed as `TF_VAR_cloudflare_account_id` / `TF_VAR_cloudflare_api_token` (see
+[Other variables](#other-variables)).
 
 A deployment with only `plain` services needs no domain, Cloudflare or certificate settings at all.
 
@@ -127,6 +130,7 @@ on a non-`ws` service, missing domain) fail at plan time.
 | `firewall_rules` | `{}` | Extra rules; a key equal to a built-in rule (`allow-ssh`, `allow-icmp`, `svc-<name>`) overrides it |
 | `caddy_fallback_url` | `https://example.com` | Site Caddy serves for non-proxy requests (camouflage) |
 | `ss_version`, `caddy_version`, `cloudflared_version` | pinned | Container image tags |
+| `cloudflare_account_id` | `""` | Cloudflare account of `domain`, required for `ws` / `grpc` / `quic`; pass via `TF_VAR_cloudflare_account_id` |
 | `cloudflare_api_token` | placeholder | Sensitive; pass via `TF_VAR_cloudflare_api_token` |
 | `gcp_sa_key` | `null` | Sensitive; optional service account JSON key, otherwise Application Default Credentials are used |
 
@@ -172,7 +176,8 @@ gcloud auth application-default login   # credentials used by the Google provide
 terraform login                         # HCP Terraform token, stored in ~/.terraform.d/credentials.tfrc.json
 
 export TF_CLOUD_ORGANIZATION=<hcp-organization>
-export TF_VAR_cloudflare_api_token=<cloudflare-token>   # omit for plain-only deployments
+export TF_VAR_cloudflare_account_id=<cloudflare-account-id>   # omit for plain-only deployments
+export TF_VAR_cloudflare_api_token=<cloudflare-token>         # omit for plain-only deployments
 ```
 
 To use a service account key instead of your own account, set
