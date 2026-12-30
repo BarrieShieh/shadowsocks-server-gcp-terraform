@@ -31,11 +31,13 @@ resource "acme_certificate" "cert" {
   subject_alternative_names    = ["*.${var.domain}"]
   disable_complete_propagation = var.acme_disable_complete_propagation
 
+  # Without an explicit token, lego reads CF_DNS_API_TOKEN / CLOUDFLARE_DNS_API_TOKEN
+  # from the environment
   dns_challenge {
     provider = "cloudflare"
-    config = {
-      CF_DNS_API_TOKEN = var.cloudflare_api_token
-    }
+    config = local.cloudflare_api_token != "" ? {
+      CF_DNS_API_TOKEN = local.cloudflare_api_token
+    } : {}
   }
 
   lifecycle {

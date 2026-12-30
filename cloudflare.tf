@@ -2,6 +2,24 @@
 # CLOUDFLARE DNS & ZERO TRUST TUNNELS
 # ==============================================================================
 
+locals {
+  # True when any Cloudflare API call is needed (DNS records, tunnels, DNS-01 challenge).
+  # Derived from var.services directly, not local.services: the provider configuration
+  # must not depend on resources (local.services embeds generated passwords).
+  needs_cloudflare = anytrue([
+    for svc in local.enabled_services :
+    local.service_types[svc.type].needs_domain || local.service_types[svc.type].needs_cert || svc.tunnel != null
+  ])
+
+  # "" and null both mean "not provided"
+  cloudflare_api_token = var.cloudflare_api_token == null ? "" : trimspace(var.cloudflare_api_token)
+
+  cloudflare_provider_token = (
+    local.cloudflare_api_token != "" ? local.cloudflare_api_token :
+    local.needs_cloudflare ? null : "0000000000000000000000000000000000000000"
+  )
+}
+
 data "cloudflare_zone" "domain" {
   count      = local.needs_domain || length(local.tunnel_services) > 0 ? 1 : 0
   account_id = var.cloudflare_account_id
