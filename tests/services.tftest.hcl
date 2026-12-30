@@ -35,6 +35,14 @@ run "mixed_services" {
     error_message = "Disabled services must not produce URIs."
   }
   assert {
+    condition     = alltrue([for uri in values(output.shadowsocks_uris) : strcontains(uri, "uot=2")])
+    error_message = "Every URI must enable UDP over TCP v2 (uot=2)."
+  }
+  assert {
+    condition     = strcontains(output.shadowsocks_uris["direct"], "/?uot=2#") && strcontains(output.shadowsocks_uris["ws"], "&uot=2#")
+    error_message = "uot=2 must be appended correctly with and without a plugin parameter."
+  }
+  assert {
     condition     = output.service_endpoints["ws"].host == "cdn.example.org" && output.service_endpoints["ws2"].host == "edge.example.org"
     error_message = "ws endpoints must use the tunnel host when a tunnel is configured, otherwise the VM subdomain."
   }

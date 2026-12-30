@@ -136,12 +136,21 @@ locals {
     ]))
   }
 
+  # SIP002 query parameters per service. `uot=2` asks clients to enable
+  # UDP over TCP (version 2), so UDP is tunnelled through the TCP connection.
+  client_query_params = {
+    for name, s in local.services : name => join("&", compact([
+      local.client_plugin_opts[name] == null ? "" : "plugin=${urlencode(local.client_plugin_opts[name])}",
+      "uot=2",
+    ]))
+  }
+
   shadowsocks_uris = {
-    for name, ep in local.client_endpoints : name => format("ss://%s@%s:%d%s#%s",
+    for name, ep in local.client_endpoints : name => format("ss://%s@%s:%d/?%s#%s",
       base64encode("${local.services[name].method}:${local.services[name].password}"),
       ep.host,
       ep.port,
-      local.client_plugin_opts[name] == null ? "" : "/?plugin=${urlencode(local.client_plugin_opts[name])}",
+      local.client_query_params[name],
       urlencode("${var.gcp_project_id}-${var.instance_name}-${name}")
     )
   }
