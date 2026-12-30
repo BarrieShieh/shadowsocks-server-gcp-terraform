@@ -1,19 +1,19 @@
 # GCP Shadowsocks Server with Terraform
 
+English | [简体中文](README.zh-CN.md)
+
 Deploy one or more [Shadowsocks](https://shadowsocks.org/) endpoints (plain, WebSocket, gRPC, QUIC,
 optionally behind a Cloudflare Tunnel) to a single Google Compute Engine VM with Terraform. Each
-deployment is described by a small `.tfvars` file and rolled out through a reviewed GitHub Actions
-pipeline.
+deployment is described by a small `.tfvars` file.
 
 ---
 
 ## Contents
 
 - [How it works](#how-it-works)
-- [Repositories](#repositories)
-- [One-time setup](#one-time-setup)
 - [Configuring a deployment](#configuring-a-deployment)
-- [Deploying](#deploying)
+- [Running Terraform manually](#running-terraform-manually)
+- [Client credentials](#client-credentials)
 - [Operations](#operations)
 - [Development](#development)
 - [CI and releases](#ci-and-releases)
@@ -42,148 +42,18 @@ pipeline.
 - Passwords and SIP002 client URIs are stored in **Secret Manager** (`<instance>-credentials`).
 - State lives in **HCP Terraform**, one workspace per instance (`<project>-<instance>`).
 
-## Repositories
-
-| Repository | Content |
-|---|---|
-| `shadowsocks-server-gcp-terraform` (this repo) | Terraform code, templates, tests |
-| `shadowsocks-server-gcp-configurations` (private) | `deployments/<project>/<instance>.tfvars` and the `deploy-ss` workflow |
-
----
-
-## One-time setup
-
-You need: a GCP project with billing, an HCP Terraform organization, a GitHub account, and, only for
-`ws`/`grpc`/`quic` services, a domain managed by Cloudflare.
-
-### 1. Google Cloud
-
-**Enable APIs** (*APIs & Services → Library*): Compute Engine, Secret Manager, IAM Service Account
-Credentials, Security Token Service, Cloud Identity-Aware Proxy. **IAM Service Account Credentials**
-and **Security Token Service** are required by Workload Identity Federation; without them the
-pipeline cannot impersonate the deployer service account.
-
-```bash
-gcloud services enable compute.googleapis.com secretmanager.googleapis.com \
-  iamcredentials.googleapis.com sts.googleapis.com iap.googleapis.com --project=<PROJECT_ID>
-```
-
-**Deployer service account** (*IAM & Admin → Service Accounts → Create*), e.g.
-`github-deployer@<PROJECT_ID>.iam.gserviceaccount.com`, with the roles **Compute Admin** and
-**Secret Manager Admin**. No key is created: GitHub Actions authenticates through Workload Identity
-Federation.
-
-**Workload Identity Federation** (*IAM & Admin → Workload Identity Federation → Create pool*):
-
-| Setting | Value |
-|---|---|
-| Pool ID | `github` |
-| Provider | OIDC, ID `github-actions`, issuer `https://token.actions.githubusercontent.com`, *Default audience* |
-| Attribute mapping | `google.subject` = `assertion.sub`, `attribute.repository` = `assertion.repository` |
-| Attribute condition | see below |
-
-The condition only lets **jobs running in a GitHub environment of the configuration repository**
-obtain credentials. GitHub's `sub` claim embeds immutable owner and repository IDs:
-
-```
-assertion.repository == '<owner>/shadowsocks-server-gcp-configurations' &&
-assertion.sub.startsWith('repo:<owner>@<owner_id>/shadowsocks-server-gcp-configurations@<repo_id>:environment:')
-```
-
-> To find `<owner_id>` and `<repo_id>` (the repository is private, so an authenticated call is needed):
-> `gh api repos/<owner>/shadowsocks-server-gcp-configurations --jq '.owner.id, .id'`.
-> Repositories configured with the legacy format use `repo:<owner>/<repo>:environment:` instead.
-
-Then, on the pool page, click **Grant access → Grant access using service account
-impersonation**, pick the deployer service account, and restrict principals to attribute
-`repository` = `<owner>/shadowsocks-server-gcp-configurations`.
-
-<details>
-<summary>Same with gcloud</summary>
-
-```bash
-PROJECT_ID=<PROJECT_ID>
-PROJECT_NUMBER=$(gcloud projects describe $PROJECT_ID --format='value(projectNumber)')
-REPO=<owner>/shadowsocks-server-gcp-configurations
-SUB_PREFIX='repo:<owner>@<owner_id>/shadowsocks-server-gcp-configurations@<repo_id>:environment:'
-SA=github-deployer@$PROJECT_ID.iam.gserviceaccount.com
-
-gcloud iam service-accounts create github-deployer --project=$PROJECT_ID
-for role in roles/compute.admin roles/secretmanager.admin; do
-  gcloud projects add-iam-policy-binding $PROJECT_ID --member="serviceAccount:$SA" --role=$role
-done
-
-gcloud iam workload-identity-pools create github --project=$PROJECT_ID --location=global
-gcloud iam workload-identity-pools providers create-oidc github-actions \
-  --project=$PROJECT_ID --location=global --workload-identity-pool=github \
-  --issuer-uri=https://token.actions.githubusercontent.com \
-  --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository \
-  --attribute-condition="assertion.repository=='$REPO' && assertion.sub.startsWith('$SUB_PREFIX')"
-
-gcloud iam service-accounts add-iam-policy-binding $SA --project=$PROJECT_ID \
-  --role=roles/iam.workloadIdentityUser \
-  --member="principalSet://iam.googleapis.com/projects/$PROJECT_NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/$REPO"
-```
-</details>
-
-Note the provider's full resource name (it uses the project **number**):
-`projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/github/providers/github-actions`.
-
-### 2. Cloudflare (only for `ws` / `grpc` / `quic`)
-
-- Add the domain to Cloudflare and note the **Account ID** (domain *Overview* page).
-- Create an **API token** (*My Profile → API Tokens → Create custom token*) with:
-  - Zone → **Zone : Read** and **DNS : Edit** (DNS records + ACME DNS-01 challenge)
-  - Account → **Cloudflare Tunnel : Edit** (only if any service uses `tunnel`)
-
-### 3. HCP Terraform
-
-- Create an organization (e.g. `hcp_coding`).
-- Create an **API token** that may create workspaces: a user token of an organization owner, or a
-  team token with *Manage workspaces*.
-
-Workspaces are created by the pipeline on the first plan of each instance: `<project>-<instance>`,
-**Local** execution mode (credentials come from the GitHub runner; only state is stored in HCP
-Terraform), tagged `statefile` (matched by the `cloud` block in `versions.tf`).
-
-### 4. GitHub (configuration repository)
-
-*Settings → Secrets and variables → Actions*, as **repository** variables and secrets (not
-environment-scoped: the plan job runs in `<project>` and the apply job in `<project>-apply`, and both
-need them):
-
-| Type | Name | Value |
-|---|---|---|
-| Variable | `GCP_WORKLOAD_IDENTITY_PROVIDER` | Provider resource name from step 1 |
-| Variable | `GCP_SERVICE_ACCOUNT` | Deployer service account email |
-| Secret | `TF_API_TOKEN` | HCP Terraform token from step 3 |
-| Secret | `CLOUDFLARE_API_TOKEN` | Cloudflare token from step 2 (if Cloudflare is unused: any 40-character placeholder) |
-| Secret | `TF_PLAN_PASSPHRASE` | Random string, e.g. `openssl rand -base64 32` (see below) |
-
-*Settings → Environments*: create `<project>` (used by plan) and `<project>-apply` with
-**Required reviewers** (used by apply/destroy). The environments only provide the approval gate.
-If you prefer environment-scoped secrets instead, define all of the above in **both** environments.
-Both jobs check this up front and name any missing value.
-
-> **Why `TF_PLAN_PASSPHRASE`?** A Terraform plan file contains secret values in clear text
-> (passwords, tunnel tokens, TLS private key). The plan travels from the plan job to the approved
-> apply job as a GitHub artifact, which anyone with read access could download, so it is encrypted
-> with this passphrase first. It never needs to be remembered or backed up and can be rotated at any
-> time.
-
-Finally, add the project ID to the `environment` choice list in `deploy-ss.yml` if it is not there yet.
-
 ---
 
 ## Configuring a deployment
 
-Create `deployments/<project>/<instance>.tfvars` in the configuration repository. The file name is
-the instance name (lowercase, max. 30 characters); the project and instance are passed in by the
-workflow. The file must be `terraform fmt`-formatted (checked by CI).
+A deployment is a `.tfvars` file. The instance name is passed separately as `instance_name`
+(lowercase RFC 1035 label, max. 30 characters); it is the VM's host name and prefixes all resource
+names.
 
 ### Example
 
 ```hcl
+gcp_project_id        = "my-gcp-project"
 domain                = "example.com"
 subdomain             = "edge"                 # A record edge.example.com -> VM
 cloudflare_account_id = "<cloudflare-account-id>"
@@ -229,7 +99,7 @@ can coexist.
 | Field | Default | Description |
 |---|---|---|
 | `type` | required | `plain`, `ws`, `grpc` or `quic` |
-| `port` | required | Public port. Only `ws` services may share a port (routed by `path`) |
+| `port` | required | Public port, one of the ports Cloudflare proxies by default (HTTP: 80, 8080, 8880, 2052, 2082, 2086, 2095; HTTPS: 443, 2053, 2083, 2087, 2096, 8443), regardless of type. Only `ws` services may share a port (routed by `path`) |
 | `enabled` | `true` | `false` keeps the definition without deploying it |
 | `method` | `2022-blake3-aes-256-gcm` | Shadowsocks cipher; key length is derived from it |
 | `path` | `/ws` | `ws` only: WebSocket path |
@@ -237,13 +107,15 @@ can coexist.
 
 Derived automatically: **Caddy** (when any `ws` service exists), one **cloudflared** connector per
 tunnel, the **wildcard certificate** and the **A record** (when any `ws`/`grpc`/`quic` service
-exists). Invalid combinations (unknown type, port clash, `tunnel` on a non-`ws` service, missing
-domain) fail at plan time.
+exists). Invalid combinations (unknown type, port outside the Cloudflare list, port clash, `tunnel`
+on a non-`ws` service, missing domain) fail at plan time.
 
 ### Other variables
 
 | Variable | Default | Description |
 |---|---|---|
+| `gcp_project_id` | required | Target GCP project |
+| `instance_name` | `docker-compose-vm` | VM host name and resource name prefix |
 | `region` / `zone` | `us-west1` / `us-west1-c` | VM location |
 | `machine_type` | `e2-micro` | VM size |
 | `network_tier` | `STANDARD` | `STANDARD` or `PREMIUM` |
@@ -254,6 +126,8 @@ domain) fail at plan time.
 | `firewall_rules` | `{}` | Extra rules; a key equal to a built-in rule (`allow-ssh`, `allow-icmp`, `svc-<name>`) overrides it |
 | `caddy_fallback_url` | `https://example.com` | Site Caddy serves for non-proxy requests (camouflage) |
 | `ss_version`, `caddy_version`, `cloudflared_version` | pinned | Container image tags |
+| `cloudflare_api_token` | placeholder | Sensitive; pass via `TF_VAR_cloudflare_api_token` |
+| `gcp_sa_key` | `null` | Sensitive; optional service account JSON key, otherwise Application Default Credentials are used |
 
 ### Firewall
 
@@ -265,41 +139,86 @@ Only these ingress rules exist; GCP's implied rules deny everything else and all
 
 ---
 
-## Deploying
+## Running Terraform manually
 
-Run **Actions → Deploy Shadowsocks → Run workflow** in the configuration repository:
+### Prerequisites
 
-| Input | Meaning |
-|---|---|
-| `environment` | GCP project ID (also selects `deployments/<project>/`) |
-| `instance` | Instance name = tfvars file name |
-| `action` | `plan`, `apply` or `destroy` |
-| `terraform_ref` | `latest` (default: newest release of this repository), a release tag such as `v1.2.0`, a branch or a commit SHA |
-| `config_ref` | Branch, tag or SHA of the configuration repository (default `main`) |
+- **Tools**: Terraform in the version from `.terraform-version` (installed automatically by
+  [tfenv](https://github.com/tfutils/tfenv)), the `gcloud` CLI, and optionally `yq` / `qrencode` to
+  read client credentials.
+- **Google Cloud**: a project with billing and these APIs enabled:
 
+  ```bash
+  gcloud services enable compute.googleapis.com secretmanager.googleapis.com iap.googleapis.com \
+    --project=<PROJECT_ID>
+  ```
+
+  Your account needs **Compute Admin** and **Secret Manager Admin** on the project (project Owner
+  includes both).
+- **Cloudflare** (only for `ws` / `grpc` / `quic`): the domain added to Cloudflare, its **Account
+  ID** (domain *Overview* page), and an **API token** (*My Profile → API Tokens → Create custom
+  token*) with:
+  - Zone → **Zone : Read** and **DNS : Edit** (DNS records + ACME DNS-01 challenge)
+  - Account → **Cloudflare Tunnel : Edit** (only if any service uses `tunnel`)
+- **HCP Terraform**: an organization (e.g. `hcp_coding`). The `cloud` block in `versions.tf` stores
+  state there and selects workspaces tagged `statefile`.
+
+### 1. Authenticate
+
+```bash
+gcloud auth login
+gcloud auth application-default login   # credentials used by the Google provider
+terraform login                         # HCP Terraform token, stored in ~/.terraform.d/credentials.tfrc.json
+
+export TF_CLOUD_ORGANIZATION=<hcp-organization>
+export TF_VAR_cloudflare_api_token=<cloudflare-token>   # omit for plain-only deployments
 ```
-prepare ──▶ plan ──▶ (approval on <project>-apply) ──▶ apply
+
+To use a service account key instead of your own account, set
+`export TF_VAR_gcp_sa_key="$(cat key.json)"`.
+
+### 2. Select the workspace
+
+Each instance needs its own workspace; the VM refuses to be planned into a workspace whose name does
+not end in `-<instance>`. Use `<project>-<instance>`:
+
+```bash
+terraform init
+
+# First time only: creates the workspace in HCP Terraform with the statefile tag
+terraform workspace new <PROJECT_ID>-<instance>
+# Later: terraform workspace select <PROJECT_ID>-<instance>   (or export TF_WORKSPACE=...)
 ```
 
-1. **prepare** (no secrets): resolves `terraform_ref` to an exact commit, reads the Terraform
-   version from `.terraform-version`, validates the instance name, and checks that the deployment
-   file exists and is formatted. Code quality is not re-tested here: it is enforced by this
-   repository's CI, and releases are only published from tested commits.
-2. **plan**: creates the HCP Terraform workspace if needed, runs `terraform plan`, and shows a
-   change summary on the run page. For `apply`/`destroy`, the plan is encrypted and uploaded.
-3. **apply**: waits for a reviewer, then applies **exactly the reviewed plan**, built from the same
-   commits. If the state changed in between, it stops ("saved plan is stale").
+A new workspace inherits the organization's default execution mode. Set it to **Local** (workspace
+*Settings → General → Execution Mode → Local*), so that Terraform runs on your machine with your
+credentials and HCP Terraform only stores the state.
 
-Until this repository has its first release, run with `terraform_ref = main`.
+### 3. Plan and apply
 
-Always run `plan` first and review the summary. `destroy` shows every resource to be deleted before
-asking for approval.
+```bash
+TFVARS=path/to/<instance>.tfvars
+INSTANCE=<instance>
 
-### Client credentials
+terraform plan  -var-file=$TFVARS -var instance_name=$INSTANCE -out=tfplan
+terraform apply tfplan
+rm tfplan   # the plan file contains secrets in clear text
+```
 
-Passwords and SIP002 `ss://` URIs are stored only in Secret Manager (`<instance>-credentials`); they
-never appear in workflow logs or artifacts (GitHub shows them as `***`). The apply run's summary
-lists the non-sensitive outputs (`vm_external_ip`, `service_endpoints`) and the command below.
+Review the plan before applying. `*.tfvars` files are git-ignored in this repository, so they are
+never committed by accident.
+
+```bash
+terraform output                 # vm_external_ip, service_endpoints (sensitive values hidden)
+```
+
+---
+
+## Client credentials
+
+Passwords and SIP002 `ss://` URIs are stored in Secret Manager (`<instance>-credentials`). They are
+also sensitive Terraform outputs (`terraform output -json shadowsocks_uris`), but reading them from
+Secret Manager is the recommended way:
 
 ```bash
 SECRET=<instance>-credentials PROJECT=<PROJECT_ID>
@@ -334,8 +253,8 @@ sudo journalctl -u compose-sync.service -f
 sudo docker compose -f /opt/app/docker-compose.yml ps
 ```
 
-- **Changing services**: edit the tfvars file and run the workflow; `compose-sync` applies the new
-  compose file on the running VM within seconds.
+- **Changing services**: edit the tfvars file and run plan/apply again; `compose-sync` applies the
+  new compose file on the running VM within seconds.
 - **Certificate renewal**: `terraform apply` renews the Let's Encrypt certificate once it is within
   30 days of expiry. Run `apply` at least monthly.
 
@@ -351,8 +270,8 @@ terraform test            # offline, mocked providers (Terraform >= 1.7)
 ```
 
 These are exactly the steps CI runs. The Terraform version is pinned in `.terraform-version`
-(picked up automatically by [tfenv](https://github.com/tfutils/tfenv) locally and read by CI and the
-deploy workflow), so local, CI and deployment always use the same version.
+(picked up automatically by tfenv locally and read by CI), so local runs, CI and deployments use the
+same version.
 
 Provider versions are locked in `.terraform.lock.hcl`. After changing providers, update it for CI
 and local platforms:
@@ -415,6 +334,9 @@ come from a pull request never create a release.
 
 ### One-time repository setup
 
+The workflows of this repository need no secrets: releases are created with the workflow's own
+`GITHUB_TOKEN`. Only the labels and branch protection have to be set up once:
+
 ```bash
 # Release labels
 gh label create release:major --color B60205 --description "Breaking change: bump major version"
@@ -424,15 +346,20 @@ gh label create release:skip  --color CCCCCC --description "Do not publish a rel
 ```
 
 Then protect `main` (*Settings → Branches* or *Rules → Rulesets*): require pull requests and the
-status checks **`Checks`** and **`Release label`**. Releases are
-created with the workflow's own `GITHUB_TOKEN`, so no extra secret is needed.
+status checks **`Checks`** and **`Release label`**.
 
 ---
 
 ## Teardown
 
-Run the workflow with `action = destroy`, review the destroy plan, and approve it. The HCP Terraform
-workspace is kept (empty) and can be deleted afterwards in the HCP Terraform UI.
+```bash
+terraform workspace select <PROJECT_ID>-<instance>
+terraform plan -destroy -var-file=$TFVARS -var instance_name=$INSTANCE -out=tfplan
+terraform apply tfplan && rm tfplan
+```
+
+Review the destroy plan before applying it. The HCP Terraform workspace is kept (empty) and can be
+deleted afterwards in the HCP Terraform UI.
 
 ---
 

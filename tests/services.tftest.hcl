@@ -26,7 +26,7 @@ run "mixed_services" {
       ws2    = { type = "ws", port = 443, path = "/v2" } # shares 443 via Caddy
       grpc   = { type = "grpc", port = 8443 }
       quic   = { type = "quic", port = 2053 }
-      off    = { type = "plain", port = 81, enabled = false }
+      off    = { type = "plain", port = 8080, enabled = false }
     }
   }
 
@@ -53,7 +53,7 @@ run "plain_only_needs_no_cloudflare" {
 
   variables {
     domain   = ""
-    services = { only = { type = "plain", port = 8388 } }
+    services = { only = { type = "plain", port = 8880 } }
   }
 
   assert {
@@ -70,6 +70,16 @@ run "rejects_port_conflict" {
       a = { type = "plain", port = 443 }
       b = { type = "ws", port = 443 }
     }
+  }
+
+  expect_failures = [var.services]
+}
+
+run "rejects_port_not_proxied_by_cloudflare" {
+  command = plan
+
+  variables {
+    services = { a = { type = "plain", port = 8388 } }
   }
 
   expect_failures = [var.services]
