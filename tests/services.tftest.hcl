@@ -68,6 +68,52 @@ run "plain_only_needs_no_cloudflare" {
     condition     = length(acme_certificate.cert) == 0 && length(data.cloudflare_zone.domain) == 0
     error_message = "Plain-only deployments must not touch ACME or Cloudflare."
   }
+  assert {
+    condition     = local.cloudflare_provider_token != null && length(local.cloudflare_provider_token) == 40
+    error_message = "Plain-only deployments without a token must configure the provider with a valid dummy token."
+  }
+}
+
+run "plain_only_accepts_empty_token" {
+  command = plan
+
+  variables {
+    domain               = ""
+    cloudflare_api_token = ""
+    services             = { only = { type = "plain", port = 8880 } }
+  }
+
+  assert {
+    condition     = !local.needs_cloudflare && local.cloudflare_provider_token != ""
+    error_message = "An empty token must be treated as unset for plain-only deployments."
+  }
+}
+
+run "cloudflare_services_use_provided_token" {
+  command = plan
+
+  variables {
+    cloudflare_api_token = " real-token "
+    services             = { ws = { type = "ws", port = 443 } }
+  }
+
+  assert {
+    condition     = local.needs_cloudflare && local.cloudflare_provider_token == "real-token"
+    error_message = "The provided token (trimmed) must be passed to the provider."
+  }
+}
+
+run "cloudflare_services_fall_back_to_env_token" {
+  command = plan
+
+  variables {
+    services = { ws = { type = "ws", port = 443 } }
+  }
+
+  assert {
+    condition     = local.cloudflare_provider_token == null
+    error_message = "Without a token the provider must fall back to CLOUDFLARE_API_TOKEN (null api_token)."
+  }
 }
 
 run "rejects_port_conflict" {

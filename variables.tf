@@ -78,10 +78,10 @@ variable "cloudflare_account_id" {
 }
 
 variable "cloudflare_api_token" {
-  description = "Cloudflare API Token granted with DNS management and Cloudflare Tunnel permissions"
+  description = "Cloudflare API Token granted with DNS management and Cloudflare Tunnel permissions. Only needed for domain-based services (ws/grpc/quic) and tunnels; leave unset (or empty) for plain-only deployments. When unset, the CLOUDFLARE_API_TOKEN environment variable is used instead."
   type        = string
   sensitive   = true
-  default     = "0123456789abcdef0123456789abcdef01234567"
+  default     = null
 }
 
 # ==============================================================================

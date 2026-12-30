@@ -127,7 +127,7 @@ on a non-`ws` service, missing domain) fail at plan time.
 | `firewall_rules` | `{}` | Extra rules; a key equal to a built-in rule (`allow-ssh`, `allow-icmp`, `svc-<name>`) overrides it |
 | `caddy_fallback_url` | `https://example.com` | Site Caddy serves for non-proxy requests (camouflage) |
 | `ss_version`, `caddy_version`, `cloudflared_version` | pinned | Container image tags |
-| `cloudflare_api_token` | placeholder | Sensitive; pass via `TF_VAR_cloudflare_api_token` |
+| `cloudflare_api_token` | `null` | Sensitive; pass via `TF_VAR_cloudflare_api_token` (or set `CLOUDFLARE_API_TOKEN` + `CF_DNS_API_TOKEN`). Not needed (unset or empty) for plain-only deployments |
 | `gcp_sa_key` | `null` | Sensitive; optional service account JSON key, otherwise Application Default Credentials are used |
 
 ### Firewall

@@ -122,7 +122,7 @@ services = {
 | `firewall_rules` | `{}` | 额外的防火墙规则；键名与内置规则（`allow-ssh`、`allow-icmp`、`svc-<name>`）相同时会覆盖内置规则 |
 | `caddy_fallback_url` | `https://example.com` | Caddy 对非代理请求返回的站点（伪装） |
 | `ss_version`、`caddy_version`、`cloudflared_version` | 已固定 | 容器镜像标签 |
-| `cloudflare_api_token` | 占位值 | 敏感变量；通过 `TF_VAR_cloudflare_api_token` 传入 |
+| `cloudflare_api_token` | `null` | 敏感变量；通过 `TF_VAR_cloudflare_api_token` 传入（或设置 `CLOUDFLARE_API_TOKEN` + `CF_DNS_API_TOKEN` 环境变量）。仅含 plain 服务时无需设置（未设置或为空均可） |
 | `gcp_sa_key` | `null` | 敏感变量；可选的服务账号 JSON 密钥，未设置时使用 Application Default Credentials |
 
 ### 防火墙
