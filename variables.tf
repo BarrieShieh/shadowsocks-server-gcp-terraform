@@ -230,6 +230,18 @@ variable "services" {
     error_message = "Service 'path' must start with '/'."
   }
 
+  # Ports Cloudflare proxies by default (protocol-agnostic check):
+  # https://developers.cloudflare.com/fundamentals/reference/network-ports/
+  #   HTTP:  80, 8080, 8880, 2052, 2082, 2086, 2095
+  #   HTTPS: 443, 2053, 2083, 2087, 2096, 8443
+  validation {
+    condition = alltrue([
+      for s in values(var.services) :
+      contains([80, 8080, 8880, 2052, 2082, 2086, 2095, 443, 2053, 2083, 2087, 2096, 8443], s.port)
+    ])
+    error_message = "Service 'port' must be a Cloudflare-proxied port: 80, 8080, 8880, 2052, 2082, 2086, 2095, 443, 2053, 2083, 2087, 2096 or 8443."
+  }
+
   # A public port may only be shared by ws services (they are multiplexed by path in Caddy)
   validation {
     condition = alltrue([
