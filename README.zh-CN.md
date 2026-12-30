@@ -50,12 +50,11 @@ QUIC，可选通过 Cloudflare Tunnel 发布）部署到一台 Google Compute En
 ### 示例
 
 ```hcl
-gcp_project_id        = "my-gcp-project"
-domain                = "example.com"
-subdomain             = "edge"                 # A record edge.example.com -> VM
-cloudflare_account_id = "<cloudflare-account-id>"
-email_address         = "admin@example.com"    # Let's Encrypt account
-acme_server_url       = "https://acme-v02.api.letsencrypt.org/directory" # default is staging
+gcp_project_id  = "my-gcp-project"
+domain          = "example.com"
+subdomain       = "edge"                                           # A record edge.example.com -> VM
+email_address   = "admin@example.com"                              # Let's Encrypt account
+acme_server_url = "https://acme-v02.api.letsencrypt.org/directory" # default is staging
 
 /*
   Cloudflare proxied ports:
@@ -77,6 +76,9 @@ services = {
   quic = { type = "quic", port = 2053, enabled = false }
 }
 ```
+
+Cloudflare Account ID 和 API token 属于 Cloudflare 账号而不是某个部署，通过
+`TF_VAR_cloudflare_account_id` / `TF_VAR_cloudflare_api_token` 传入（见[其他变量](#其他变量)）。
 
 只包含 `plain` 服务的部署完全不需要域名、Cloudflare 或证书相关的配置。
 
@@ -122,6 +124,7 @@ services = {
 | `firewall_rules` | `{}` | 额外的防火墙规则；键名与内置规则（`allow-ssh`、`allow-icmp`、`svc-<name>`）相同时会覆盖内置规则 |
 | `caddy_fallback_url` | `https://example.com` | Caddy 对非代理请求返回的站点（伪装） |
 | `ss_version`、`caddy_version`、`cloudflared_version` | 已固定 | 容器镜像标签 |
+| `cloudflare_account_id` | `""` | `domain` 所属的 Cloudflare 账号，`ws` / `grpc` / `quic` 需要；通过 `TF_VAR_cloudflare_account_id` 传入 |
 | `cloudflare_api_token` | 占位值 | 敏感变量；通过 `TF_VAR_cloudflare_api_token` 传入 |
 | `gcp_sa_key` | `null` | 敏感变量；可选的服务账号 JSON 密钥，未设置时使用 Application Default Credentials |
 
@@ -165,7 +168,8 @@ gcloud auth application-default login   # Google provider 使用的凭据
 terraform login                         # HCP Terraform token，保存在 ~/.terraform.d/credentials.tfrc.json
 
 export TF_CLOUD_ORGANIZATION=<hcp-organization>
-export TF_VAR_cloudflare_api_token=<cloudflare-token>   # 仅含 plain 服务时可省略
+export TF_VAR_cloudflare_account_id=<cloudflare-account-id>   # 仅含 plain 服务时可省略
+export TF_VAR_cloudflare_api_token=<cloudflare-token>         # 仅含 plain 服务时可省略
 ```
 
 如需使用服务账号密钥而不是你自己的账号，设置 `export TF_VAR_gcp_sa_key="$(cat key.json)"`。
